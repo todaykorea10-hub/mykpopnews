@@ -17,6 +17,7 @@ ENABLE_INSTAGRAM_POST = False
 # 2026년 8월 기준 실제 활동/차트 현황을 참고해 최신 인기 그룹으로 구성
 GROUP_ALIASES = {
     "BTS": ["방탄소년단", "BTS"],
+    "RESCENE": ["리센느", "RESCENE"],
     "BLACKPINK": ["블랙핑크", "BLACKPINK"],
     "SEVENTEEN": ["세븐틴", "SEVENTEEN"],
     "Stray Kids": ["스트레이키즈", "Stray Kids"],
@@ -41,7 +42,6 @@ GROUP_ALIASES = {
     "(G)I-DLE": ["여자아이들", "(G)I-DLE"],
     "NEXZ": ["넥스지", "NEXZ"],
     "KISS OF LIFE": ["키스오브라이프", "KISS OF LIFE"],
-    "RESCENE": ["리센느", "RESCENE"],
     "MEOVV": ["미야오", "MEOVV"],
     "izna": ["이즈나", "izna"],
 }

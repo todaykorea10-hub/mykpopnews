@@ -879,15 +879,95 @@ def load_group_images():
     return data
 
 
+_server_group_cache = {}
+
+
+def _slug_norm(s):
+    return re.sub(r"[^a-z0-9]+", "-", (s or "").lower()).strip("-")
+
+
+def fetch_group_media_ids(group_key):
+    """워드프레스 미디어 라이브러리에서 파일 이름이 '그룹키-…'로 시작하는 이미지
+    (upload_group_images.py가 올린 '{그룹}-{파일명}' 형식)를 찾아 ID 목록(오래된 순)으로 돌려준다.
+    group_images.json 대신 서버에 실제로 있는 이미지를 기준으로 쓰기 위함.
+    조회에 실패하면 None, 찾은 게 없으면 빈 리스트. 실행당 그룹별로 한 번만 조회한다."""
+    if group_key in _server_group_cache:
+        return _server_group_cache[group_key]
+    key = _slug_norm(group_key)
+    found = []
+    try:
+        page = 1
+        while page <= 10:
+            resp = requests.get(
+                f"{config.WP_URL}/wp-json/wp/v2/media",
+                headers=wp_auth_header(),
+                params={"search": group_key, "media_type": "image", "per_page": 100, "page": page,
+                        "orderby": "id", "order": "asc", "_fields": "id,slug,source_url"},
+                timeout=20,
+            )
+            if resp.status_code == 400:   # 페이지 범위 초과
+                break
+            resp.raise_for_status()
+            items = resp.json()
+            found.extend(items)
+            total_pages = int(resp.headers.get("X-WP-TotalPages", "1") or 1)
+            if page >= total_pages or not items:
+                break
+            page += 1
+    except Exception as e:
+        print(f"  ⚠️ 서버 이미지 조회 실패({group_key}): {e}")
+        _server_group_cache[group_key] = None
+        return None
+
+    ids = []
+    for it in found:
+        base = os.path.splitext(os.path.basename(urlparse(it.get("source_url") or "").path))[0]
+        if _slug_norm(it.get("slug")).startswith(key + "-") or _slug_norm(base).startswith(key + "-"):
+            ids.append(int(it["id"]))
+    ids = sorted(set(ids))
+    print(f"  🗂️ 서버 미디어에서 {group_key} 이미지 {len(ids)}장 확인 (파일명이 '{group_key}-'로 시작): {ids}")
+    _server_group_cache[group_key] = ids
+    return ids
+
+
+def _existing_media_ids(ids):
+    """주어진 media ID 중 서버에 실제로 있는 것만 남긴다 (조회 실패 시 그대로 반환)."""
+    try:
+        existing = set()
+        for i in range(0, len(ids), 100):
+            chunk = ids[i:i + 100]
+            resp = requests.get(
+                f"{config.WP_URL}/wp-json/wp/v2/media",
+                headers=wp_auth_header(),
+                params={"include": ",".join(str(x) for x in chunk), "per_page": 100, "_fields": "id"},
+                timeout=20,
+            )
+            resp.raise_for_status()
+            existing.update(int(r["id"]) for r in resp.json())
+        return [x for x in ids if x in existing]
+    except Exception:
+        return ids
+
+
 def pick_group_image_media_id(group_key, group_images):
-    """그룹 이미지 중 '가장 적게 쓰인' 이미지를 고른다 (동률이면 무작위).
-    새로 추가한 이미지는 사용 횟수가 0이라 다른 이미지와 횟수가 같아질 때까지
-    우선 사용되고, 이후엔 모든 이미지가 고르게 돌아간다.
-    사용 횟수는 group_image_rotation.json의 "__usage__" 항목에 저장
+    """그룹 이미지를 group_images.json에 적힌 순서대로 하나씩 차례로 쓴다 (끝나면 처음부터).
+    - 직전에 쓴 이미지의 '바로 다음' 이미지를 쓰므로 연속된 글에 같은 이미지가 나오지 않는다
+      (이미지가 2장 이상일 때).
+    - 새로 추가한 이미지는 목록 맨 뒤에 붙으므로 한 바퀴 안에 반드시 차례가 온다.
+    직전 이미지/사용 횟수는 group_image_rotation.json의 "__last__", "__usage__"에 저장
     (기존 파일 이름 그대로라 GitHub Actions 커밋 목록을 바꿀 필요 없음)."""
-    media_ids = group_images.get(group_key)
+    # 1순위: 서버(미디어 라이브러리)에 실제로 있는 그룹 이미지
+    media_ids = fetch_group_media_ids(group_key)
+    if not media_ids:
+        # 2순위: group_images.json (서버에 실제 있는 ID만 사용)
+        media_ids = group_images.get(group_key)
+        if media_ids:
+            media_ids = _existing_media_ids([int(x) for x in media_ids])
+            print(f"  ℹ️ {group_key}: 서버에서 '{group_key}-' 파일명 이미지를 못 찾아 group_images.json 사용 ({len(media_ids)}장)")
     if not media_ids:
         return None
+    if len(media_ids) == 1:
+        print(f"  ⚠️ {group_key} 그룹 이미지가 1장뿐이라 같은 이미지가 반복됩니다 (이미지를 더 업로드하세요)")
 
     state_file = "group_image_rotation.json"
     state = {}
@@ -907,14 +987,25 @@ def pick_group_image_media_id(group_key, group_images):
     if not isinstance(usage, dict):
         usage = {}
 
+    last_all = state.get("__last__")
+    if not isinstance(last_all, dict):
+        last_all = {}
+    last = last_all.get(group_key)
+
     counts = {mid: usage.get(str(mid), 0) for mid in media_ids}
     least = min(counts.values())
-    chosen = random.choice([mid for mid, c in counts.items() if c == least])
+
+    # 목록 순서대로, 직전에 쓴 이미지의 바로 다음 이미지를 고른다 (끝까지 가면 처음으로)
+    start = media_ids.index(last) + 1 if last in media_ids else 0
+    ordered = media_ids[start:] + media_ids[:start]
+    chosen = ordered[0]
 
     usage[str(chosen)] = counts[chosen] + 1
     # 삭제된 이미지의 기록은 정리
     usage_all[group_key] = {str(mid): usage.get(str(mid), 0) for mid in media_ids}
     state["__usage__"] = usage_all
+    last_all[group_key] = chosen
+    state["__last__"] = last_all
     with open(state_file, "w", encoding="utf-8") as f:
         json.dump(state, f, ensure_ascii=False, indent=2)
     return chosen

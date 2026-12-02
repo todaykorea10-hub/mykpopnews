@@ -16,6 +16,7 @@ ENABLE_INSTAGRAM_POST = False
 # 키는 그룹 이미지 폴더명과 반드시 일치해야 합니다 (예: group_images/BTS/)
 # 2026년 8월 기준 실제 활동/차트 현황을 참고해 최신 인기 그룹으로 구성
 GROUP_ALIASES = {
+    "ILLIT": ["아일릿", "ILLIT"],
     "BTS": ["방탄소년단", "BTS"],
     "RESCENE": ["리센느", "RESCENE"],
     "BLACKPINK": ["블랙핑크", "BLACKPINK"],
@@ -25,7 +26,6 @@ GROUP_ALIASES = {
     "aespa": ["에스파", "aespa"],
     "IVE": ["아이브", "IVE"],
     "ATEEZ": ["에이티즈", "ATEEZ"],
-    "ILLIT": ["아일릿", "ILLIT"],
     "ENHYPEN": ["엔하이픈", "ENHYPEN"],
     "TXT": ["투모로우바이투게더", "TXT", "TOMORROW X TOGETHER"],
     "ZEROBASEONE": ["제로베이스원", "ZEROBASEONE"],
